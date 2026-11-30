@@ -26,6 +26,9 @@
     $('setup').hidden = false;
     return;
   }
+  // Opened from a "reset your password" email: Supabase signs the person in for that
+  // purpose only, and the page asks for a new password before anything else.
+  let recovering = /type=recovery/.test(location.hash);
   const db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
   const BUCKET = 'site';
   const imgUrl = path => path ? db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl : '';
@@ -138,8 +141,39 @@
   };
   $('sign-out').onclick = () => db.auth.signOut();
 
+  // Forgotten password: an email with a link back to this page.
+  $('forgot').onclick = async () => {
+    const f = $('signin-form'), email = f.email.value.trim();
+    if (!email){ $('signin-error').textContent = 'Type your email first, then press “Forgot your password?”.'; f.email.focus(); return; }
+    const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    $('signin-error').textContent = error ? error.message : 'If that email has a login, a link to set a new password is on its way. Open it on this device.';
+  };
+  $('reset-form').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, err = $('reset-error');
+    if (f.password.value !== f.again.value){ err.textContent = 'The two passwords are different.'; return; }
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    const { data, error } = await db.auth.updateUser({ password: f.password.value });
+    btn.disabled = false;
+    if (error){ err.textContent = /should be different/i.test(error.message) ? 'Choose a password you haven\'t used before.' : error.message; return; }
+    f.reset();
+    recovering = false;
+    $('reset').hidden = true;
+    toast('Password saved. You are signed in.');
+    shown = undefined;
+    enter(data.user);
+  };
+
   let shown;
-  db.auth.onAuthStateChange((_e, session) => {
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') recovering = true;
+    if (recovering && session){
+      $('signin').hidden = true; $('app').hidden = true; $('reset').hidden = false;
+      $('reset-who').textContent = 'For ' + (session.user.email || 'your account') + '. At least 8 characters.';
+      history.replaceState(null, '', location.pathname + location.search);
+      return;
+    }
     const user = session ? session.user : null;
     const id = user ? user.id : null;
     if (id === shown) return;

@@ -34,8 +34,22 @@
     <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
     <button class="btn btn-navy" type="submit">Sign in</button>
     <p id="signin-error" class="form-status err" role="alert"></p>
+    <button class="link" type="button" id="forgot">Forgot your password?</button>
     <button class="link" type="button" id="ask-open">New here? Ask for access</button>
     <a href="../index.html">← Back to the website</a>
+  </form>
+</section>
+
+<!-- From the "reset your password" email -->
+<section id="reset" class="gate" hidden>
+  <form class="gate-card" id="reset-form">
+    <img src="../img/logo.svg" alt="" width="48" height="48">
+    <h1>Set a new password</h1>
+    <p class="muted" id="reset-who"></p>
+    <label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Type it again <input type="password" name="again" autocomplete="new-password" minlength="8" required></label>
+    <button class="btn btn-navy" type="submit">Save the new password</button>
+    <p id="reset-error" class="form-status err" role="alert"></p>
   </form>
 </section>
 
