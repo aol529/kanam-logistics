@@ -28,9 +28,9 @@
   const digits = v => String(v || '').replace(/\D/g, '');
 
   let S = Object.assign({}, D.settings);
-  let products = D.products.slice();
-  let projects = D.projects.slice();
-  let equipment = (D.equipment || []).slice();
+  let products = db ? [] : D.products.slice();
+  let projects = db ? [] : D.projects.slice();
+  let equipment = db ? [] : (D.equipment || []).slice();
   let faqs = (D.faqs || []).slice(), testimonials = [], team = [], posts = [];
   let companies = [];               // published companies, Kanam first; empty before sql/07-companies.sql
   const sisters = () => companies.filter(c => c.id !== 'kanam');
@@ -144,14 +144,14 @@
   }
   function applyData(d){
     if (d.settings) d.settings.forEach(r => { if (r.value) S[r.key] = r.value; });
-    if (d.products && d.products.length) products = d.products;
-    if (d.projects && d.projects.length) projects = d.projects;
+    products = Array.isArray(d.products) ? d.products : [];
+    projects = Array.isArray(d.projects) ? d.projects : [];
     if (d.content) d.content.forEach(r => { C[r.key] = r.value; });
     if (d.faqs && d.faqs.length) faqs = d.faqs;
     if (d.testimonials) testimonials = d.testimonials;
     if (d.team) team = d.team;
     if (d.posts) posts = d.posts;
-    if (d.equipment && d.equipment.length) equipment = d.equipment;
+    equipment = Array.isArray(d.equipment) ? d.equipment.filter(m=>m.name && !isPlaceholder(m.name)) : [];
     if (d.companies) companies = d.companies;
   }
 
@@ -189,7 +189,21 @@
   }
 
   function fill(){
-    $$('[data-s]').forEach(el => { el.innerHTML = show(S[el.dataset.s]); });
+    $$('[data-s]').forEach(el => { const value = S[el.dataset.s];
+      if (el.closest('footer') || (['about.html','services.html','index.html'].includes(here) && el.closest('main'))) {
+        const missing = value == null || value === '' || isPlaceholder(value);
+        (el.closest('.stat,li') || el).hidden = missing;
+        el.textContent = missing ? '' : value;
+      } else if(here==='rice.html' && isPlaceholder(value) && ['payment','delivery_areas'].includes(el.dataset.s)){
+        el.textContent=el.dataset.s==='payment'?'we’ll confirm the options by phone':'areas confirmed by phone';
+      } else {
+        if(here==='rice.html' && ['payment','delivery_areas'].includes(el.dataset.s)) el.closest('p').hidden=false;
+        el.innerHTML = show(value);
+      } });
+    for(const marker of $$('[data-s="reg_no"]')){
+      const list=marker.closest('ul');
+      if(list) list.parentElement.hidden=!list.querySelector('li:not([hidden])');
+    }
     $$('[data-tel]').forEach(el => { if (!isPlaceholder(S.phone)) el.href = 'tel:' + S.phone.replace(/[^\d+]/g, ''); });
     $$('[data-mail]').forEach(el => { if (!isPlaceholder(S.email)) el.href = 'mailto:' + S.email; });
     const wa = waLink('Hello Kanam Logistics, ');
@@ -215,7 +229,8 @@
   function renderProducts(){
     $$('[data-products]').forEach(box => {
       const compact = box.dataset.products === 'compact';
-      box.innerHTML = products.map(p => productCard(p, compact)).join('');
+      box.innerHTML = products.map(p => productCard(p, compact)).join('') ||
+        (!loaded ? '<p>Checking availability…</p>' : '<p><a href="contact.html#quote">Contact us for current rice availability</a></p>');
     });
     $$('[data-order]').forEach(a => a.addEventListener('click', () => {
       const sel = $('#quote-form [name=product]');
@@ -228,50 +243,72 @@
     const img = imgUrl(m.image_path);
     return `
       <article class="machine st-${esc(m.status)}">
-        <div class="machine-img">${img ? `<img src="${esc(img)}" alt="${esc(m.name)}" loading="lazy">`
-          : `<div class="img-ph"><span>Photo: ${esc(m.name)}</span></div>`}
+        <div class="machine-img${img?'':' no-photo'}">${img ? `<img src="${esc(img)}" alt="${esc(m.name)}" loading="lazy">`
+          : ''}
           <span class="machine-status">${HIRE_STATUS[m.status] || ''}</span></div>
         <div class="machine-body">
           <h3>${esc(m.name)}</h3>
-          ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+          ${m.description && !isPlaceholder(m.description) ? `<p>${esc(m.description)}</p>` : ''}
           <p class="price">${m.rate ? `${money(m.rate)} <small>${esc(m.rate_unit || '')}</small>` : 'Call for rates'}</p>
-          ${m.terms ? `<p class="terms">${esc(m.terms)}</p>` : ''}
-          <a class="btn btn-sm" href="contact.html?kind=Machinery%20hire&machine=${encodeURIComponent(m.name)}#quote">${m.status === 'coming_soon' ? 'Register interest' : 'Book / ask'}</a>
+          ${m.terms && !isPlaceholder(m.terms) ? `<details open><summary>Hire terms</summary><p class="terms">${esc(m.terms)}</p></details>` : ''}
+          <a class="btn btn-sm" href="contact.html?kind=Machinery%20hire&machine=${encodeURIComponent(m.name)}#quote">${m.status === 'coming_soon' ? 'Register interest' : m.status==='on_hire'?'Ask about future dates':'Request a hire quote'}</a>
         </div>
       </article>`;
   }
   function renderEquipment(){
-    $$('[data-equipment]').forEach(box => { box.innerHTML = equipment.map(equipmentCard).join('') || '<p class="muted">Ask us what is available.</p>'; });
+    $$('[data-equipment]').forEach(box => { box.innerHTML = equipment.map(equipmentCard).join('') || `<p class="muted">${loaded?'Contact us to check equipment availability.':'Checking availability…'}</p>`; });
   }
 
   function projectCard(p){
     const img = imgUrl(p.image_path);
+    const target = p.category === 'Rice trading' ? 'rice.html' : 'contact.html?kind='+encodeURIComponent(p.category)+'#quote';
     return `
       <article class="project" data-cat="${esc(p.category)}">
-        <div class="project-img">${img ? `<img src="${esc(img)}" alt="${esc(p.title)}" loading="lazy">`
-          : `<div class="img-ph"><span>Photo: ${esc(p.title.replace(/\[|\]/g, ''))}</span></div>`}</div>
+        ${img ? `<a class="project-img" href="${esc(img)}" target="_blank" rel="noopener"><img src="${esc(img)}" alt="View full photo of ${esc(p.title)}" loading="lazy"></a>` : ''}
         <div class="project-body">
           <span class="tag">${esc(p.category)}</span>${p.company && p.company !== 'kanam' && companies.some(c => c.id === p.company) ? ` <span class="tag tag-co">${esc(coShort(p.company))}</span>` : ''}
           <h3>${show(p.title)}</h3>
           <p class="meta">${[p.client, p.location, p.year].filter(Boolean).map(show).join(' · ')}</p>
           <p>${show(p.description)}</p>
+          ${here==='projects.html' ? `<a class="project-action" href="${esc(target)}">${p.category==='Rice trading'?'Shop rice':'Request a similar project'} →</a>` : ''}
         </div>
       </article>`;
   }
 
   function renderProjects(){
     $$('[data-projects]').forEach(box => {
-      const limit = Number(box.dataset.projects) || projects.length;
-      box.innerHTML = projects.slice(0, limit).map(projectCard).join('') || '<p class="muted">Projects coming soon.</p>';
+      const home = here === 'index.html';
+      const visible = projects.filter(p => p.title && ![p.title,p.location,p.year,p.client,p.description,p.category].some(isPlaceholder));
+      if (home) box.closest('section').hidden = !visible.length;
+      const limit = Number(box.dataset.projects) || visible.length;
+      box.innerHTML = visible.slice(0, limit).map(projectCard).join('') || (loaded ? '<p class="muted">No published projects yet.</p>' : '');
     });
     const chips = $('#project-filter');
     if (chips){
-      chips.onclick = e => {
-        const b = e.target.closest('button');
-        if (!b) return;
-        chips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-        $$('.project').forEach(card => { card.hidden = b.dataset.cat !== 'all' && card.dataset.cat !== b.dataset.cat; });
+      if (!$('#project-search')){
+        chips.insertAdjacentHTML('beforebegin','<label class="project-search">Find a project<input id="project-search" type="search" placeholder="Search by project, client, location or year"></label>');
+        chips.insertAdjacentHTML('afterend','<p id="project-count" role="status"></p>');
+      }
+      const search=$('#project-search');
+      function filter(){
+        const cat=chips.querySelector('[aria-pressed="true"]').dataset.cat;
+        const words=search.value.toLowerCase().trim().split(/\s+/);
+        let count=0;
+        $$('[data-projects] .project').forEach(card=>{
+          const text=card.querySelector('.project-body').textContent.toLowerCase();
+          card.hidden=(cat!=='all' && card.dataset.cat!==cat) || !words.every(word=>text.includes(word));
+          if(!card.hidden) count++;
+        });
+        $('#project-count').textContent=count ? count+' project'+(count===1?'':'s') : !loaded?'Loading projects…':!$('[data-projects] .project')?'':'No matches. Try another category or clear the search.';
+      }
+      chips.onclick=e=>{
+        const b=e.target.closest('button');
+        if(!b) return;
+        chips.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+        filter();
       };
+      search.oninput=filter;
+      filter();
     }
   }
 
@@ -351,7 +388,7 @@
   function renderFaqs(){
     $$('[data-faqs]').forEach(box => {
       const topic = box.dataset.faqs;
-      const list = faqs.filter(f => !topic || f.topic === topic);
+      const list = faqs.filter(f => (!topic || f.topic === topic) && !isPlaceholder(f.answer) && !isPlaceholder(f.question));
       box.innerHTML = list.map(f => `
         <details class="faq">
           <summary>${show(f.question)}</summary>
@@ -430,9 +467,106 @@
   }
 
   /* ------------------------------ Quote / order form ------------------------------ */
+  function basket(f){
+    const item = products.find(p => p.in_stock !== false && productName(p) === f.product.value);
+    const count = Number(f.quantity.value);
+    if (!item || !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(Math.round(item.price*100)*count)) return null;
+    const kg = Number(item.size_kg)*count;
+    const subtotal = item.price > 0 ? money(Math.round(item.price*100)*count/100) : 'Price to confirm';
+    const summary = [count + (count === 1 ? ' bag' : ' bags'), kg > 0 ? Number(kg.toFixed(3))+' kg' : '', subtotal].filter(Boolean).join(' · ');
+    return {summary, subtotal};
+  }
+
+  function initShop(f){
+    if (f.querySelector('.shop-panel')) return;
+    const q = f.quantity;
+    q.type='number'; q.min='1'; q.step='1'; q.defaultValue='1'; q.value='1';
+    const label=q.closest('label');
+    label.htmlFor=q.id='bag-count';
+    const wrap=document.createElement('div');
+    label.before(wrap);
+    wrap.append(label);
+    wrap.insertAdjacentHTML('beforeend','<div class="bag-count"><button type="button" aria-label="Remove a bag">−</button><button type="button" aria-label="Add a bag">+</button></div>');
+    const controls=wrap.lastElementChild;
+    controls.firstElementChild.after(q);
+    controls.firstElementChild.onclick=()=>{q.stepDown(); updateShop(f);};
+    controls.lastElementChild.onclick=()=>{q.stepUp(); updateShop(f);};
+    f.querySelector('.rice-only').insertAdjacentHTML('afterend',`
+      <div class="shop-panel rice-only">
+        <label>How would you like to receive it?
+          <select name="fulfilment"><option>Delivery</option><option>Collection</option></select>
+        </label>
+        <label>Delivery area or landmark<input name="destination" maxlength="180" placeholder="Town and nearest landmark"></label>
+        <div class="bag-summary" aria-live="polite"><strong></strong><span></span><small></small></div>
+      </div>`);
+    f.addEventListener('input',()=>{
+      if (!f.dataset.sending) $('#quote-status').textContent='';
+      updateShop(f);
+    });
+    f.addEventListener('change',()=>updateShop(f));
+  }
+
+  function updateShop(f){
+    const rice=f.kind.value==='Rice order';
+    const delivery=rice && f.fulfilment.value==='Delivery';
+    f.product.required=f.quantity.required=rice;
+    f.quantity.disabled=!rice;
+    f.destination.required=delivery;
+    f.destination.closest('label').hidden=!delivery;
+    f.destination.setCustomValidity(delivery && !f.destination.value.trim() ? 'Enter your delivery area.' : '');
+    f.querySelector('.bag-count button').disabled=Number(f.quantity.value)<=1;
+    const button=f.querySelector('[type=submit]');
+    if(rice) button.textContent='Send order request'; else if(!f.jobSite || f.querySelector('.brief').hidden) button.textContent='Send enquiry';
+    if (!rice) return;
+    const bill=basket(f), box=f.querySelector('.bag-summary');
+    box.querySelector('strong').textContent=f.product.value || (products.some(p=>p.in_stock!==false)?'Choose your bag size':'No bags available to order');
+    box.querySelector('span').textContent=bill?bill.summary:'';
+    box.querySelector('small').textContent=delivery?'Delivery is extra if applicable. We’ll call to confirm the final price and timing.':'We’ll call to confirm the price, collection point and time.';
+  }
+
+  function serviceGuide(){
+    if(here!=='services.html') return;
+    $('.page-hero .wrap').insertAdjacentHTML('beforeend','<nav class="service-links" aria-label="Jump to service"><a href="#supplies">Supplies</a><a href="#rice">Rice</a><a href="#roads">Road works</a><a href="#hire">Machinery hire</a></nav>');
+    const guides=[
+      ['supplies','Supply quote','List the goods, quantities, delivery location and deadline.','contact.html?kind=Supplies%20%26%20delivery#quote','Send your requirements'],
+      ['rice','Rice orders','Compare bag sizes and prices. Choose delivery or collection.','rice.html','View available bags'],
+      ['roads','Road maintenance','Tell us the road name, approximate length, site conditions and work required.','contact.html?kind=Road%20works#quote','Describe your project']
+    ];
+    guides.forEach(([id,title,body,url,label],i)=>{
+      const slot=$('#'+id+' .service-img .img-ph');
+      if(slot) slot.outerHTML=`<aside class="service-guide"><span>0${i+1}</span><h3>${title}</h3><p>${body}</p><a href="${url}">${label} →</a></aside>`;
+    });
+  }
+
+  function initBrief(f){
+    if(!f.machine || f.jobSite) return;
+    f.querySelector('.hire-only').insertAdjacentHTML('afterend',`
+      <div class="brief" hidden>
+        <strong></strong><p></p>
+        <label>Job or delivery location<input name="jobSite" maxlength="160" placeholder="Town, road or landmark"></label>
+        <label>Preferred date (optional)<input type="date" name="jobDate"></label>
+        <label><span></span><input name="jobScope" maxlength="240"></label>
+      </div>`);
+    f.machine.onchange=()=>{f.dataset.machineTouched='1';toggleKind();};
+    f.kind.addEventListener('change',()=>{f.dataset.machineTouched='1';});
+  }
+
   function toggleKind(){
     const f = $('#quote-form');
     if (!f) return;
+    updateShop(f);
+    const brief=f.querySelector('.brief');
+    if(f.jobSite && brief){
+      const kind=f.kind.value;
+      const hire=kind==='Machinery hire';
+      const m=hire && equipment.find(item=>item.name===f.machine.value);
+      brief.hidden=!['Machinery hire','Road works','Supplies & delivery'].includes(kind);
+      brief.querySelector('strong').textContent=m ? m.name+' · '+HIRE_STATUS[m.status] : kind;
+      brief.querySelector('p').textContent=m ? (m.rate?money(m.rate)+' '+(m.rate_unit||''):'Rate on request')+' · '+(m.status==='coming_soon'?'Interest only. No booking yet.':'Dates and total subject to confirmation.') : 'Share what you know so we can prepare a quote.';
+      brief.querySelector('label span').textContent=hire?'Work required':kind==='Road works'?'Road name, length and work required':'Goods and quantities';
+      f.machine.required=hire && equipment.length>0;
+      f.querySelector('[type=submit]').textContent=brief.hidden?f.querySelector('[type=submit]').textContent:m?.status==='coming_soon'?'Register interest':'Request a quote';
+    }
     const rice = f.kind.value === 'Rice order', hire = f.kind.value === 'Machinery hire';
     f.querySelectorAll('.rice-only').forEach(el => { el.hidden = !rice; });
     f.querySelectorAll('.hire-only').forEach(el => { el.hidden = !hire; });
@@ -441,6 +575,11 @@
   function form(){
     const f = $('#quote-form');
     if (!f) return;
+    const previous=f.product.value, previousMachine=f.machine?.value;
+    const initial=!f.dataset.initialized;
+    initShop(f);
+    initBrief(f);
+    f.dataset.initialized='1';
     f.product.innerHTML = '<option value="">Choose a bag size</option>' +
       products.filter(p => p.in_stock !== false).map(p => `<option>${esc(productName(p))}</option>`).join('');
     // "Hardware & glass" goes to Nyamasaria Glassmart, so it is offered only once that company is on the site.
@@ -450,11 +589,14 @@
       equipment.map(m => `<option>${esc(m.name)}</option>`).join('');
     const params = new URLSearchParams(location.search);
     const want = params.get('kind'), wantProduct = params.get('product'), wantMachine = params.get('machine');
-    if (want && [...f.kind.options].some(o => o.value === want && !o.disabled)) f.kind.value = want;
+    if (initial && want && [...f.kind.options].some(o => o.value === want && !o.disabled)) f.kind.value = want;
     const wantCo = params.get('company');
     f.dataset.company = companies.some(c => c.id === wantCo) ? wantCo : '';
-    if (wantProduct && [...f.product.options].some(o => o.value === wantProduct)){ f.kind.value = 'Rice order'; f.product.value = wantProduct; }
-    if (wantMachine && f.machine && [...f.machine.options].some(o => o.value === wantMachine)){ f.kind.value = 'Machinery hire'; f.machine.value = wantMachine; }
+    if(previous) f.product.value=previous;
+    if(previousMachine) f.machine.value=previousMachine;
+    if (!previous && wantProduct && (initial || !f.dataset.selected) && [...f.product.options].some(o => o.value === wantProduct)){ f.kind.value = 'Rice order'; f.product.value = wantProduct; }
+    if(f.product.value) f.dataset.selected='1';
+    if (!f.dataset.machineTouched && wantMachine && f.machine && [...f.machine.options].some(o => o.value === wantMachine)){ f.kind.value = 'Machinery hire'; f.machine.value = wantMachine; }
     f.kind.onchange = toggleKind;
     toggleKind();
 
@@ -475,19 +617,57 @@
         quantity: f.kind.value === 'Rice order' ? f.quantity.value.trim() : f.kind.value === 'Machinery hire' && f.hire_for ? f.hire_for.value.trim() : '',
         message: f.message.value.trim()
       };
+      if(f.jobSite && !f.querySelector('.brief').hidden){
+        const machine=equipment.find(m=>m.name===row.product);
+        row.message=[machine?.status==='coming_soon'?'Register interest':machine?.status==='on_hire'?'Future availability request':'Quote request',
+          f.jobSite.value.trim() && 'Location: '+f.jobSite.value.trim(), f.jobDate.value && 'Preferred date: '+f.jobDate.value,
+          f.jobScope.value.trim(),row.message].filter(Boolean).join('\n');
+        if(row.message.length>3000){note.className='form-status err';note.textContent='Please shorten your notes by '+(row.message.length-3000)+' characters.';return;}
+      }
+      const rice=row.kind==='Rice order';
+      let receipt='';
+      if (rice){
+        const bill=basket(f);
+        if (!bill || (f.fulfilment.value==='Delivery' && !f.destination.value.trim()) || !row.name || row.phone.replace(/\D/g,'').length<7){
+          note.className='form-status err';
+          note.textContent='Check your bag size, quantity, delivery details, name and phone number.';
+          return;
+        }
+        const method=f.fulfilment.value==='Delivery'?'Delivery to '+f.destination.value.trim():'Collection';
+        const ref='KL-'+Array.from(crypto.getRandomValues(new Uint8Array(6)), n=>n.toString(16).padStart(2,'0')).join('').toUpperCase();
+        receipt=ref+' · '+row.product+' · '+bill.summary+' · '+method;
+        row.message=[receipt, row.message].filter(Boolean).join('\n');
+        if(row.message.length>3000){
+          note.className='form-status err'; note.textContent='Please shorten your order notes by '+(row.message.length-3000)+' characters.'; return;
+        }
+      }
       // Which company it is for: the one whose page sent them here, else by what they asked for.
       if (companies.length) row.company = f.dataset.company || (row.kind === 'Hardware & glass' ? 'glassmart' : 'kanam');
       const to = row.company && row.company !== 'kanam' ? coShort(row.company) : '';
       const wa = waLink(message(row));
       const waBtn = wa ? ` <a class="btn btn-sm btn-wa" href="${esc(wa)}" target="_blank" rel="noopener">Also send on WhatsApp</a>` : '';
       const button = f.querySelector('[type=submit]');
+      note.textContent='';
       note.className = 'form-status';
       if (db){
+        if(f.dataset.sending) return;
+        f.dataset.sending='1';
+        const locked=[...f.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
+        locked.forEach(control=>control.disabled=true);
         button.disabled = true;
+        note.textContent='Sending…';
         const error = await api('inquiries', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([row]) }).then(() => null, err => err);
+        delete f.dataset.sending;
+        locked.forEach(control=>control.disabled=false);
         button.disabled = false;
         if (!error){
           f.reset(); toggleKind();
+          if(rice){
+            note.classList.add('ok');
+            note.innerHTML='<strong>Order request received</strong><br>'+esc(receipt)+'<br>Keep this reference. We’ll call '+esc(row.phone)+' to confirm availability and the final price.';
+            note.scrollIntoView({block:'nearest'});
+            return;
+          }
           note.classList.add('ok');
           note.innerHTML = `Thank you, ${esc(row.name)}. ${to ? esc(to) + ' has' : 'We have'} your ${row.kind === 'Rice order' ? 'order' : 'request'} and will call you on ${esc(row.phone)} soon.${waBtn}`;
           return;
@@ -495,8 +675,9 @@
         console.warn('Kanam: inquiry not saved –', error.message);
       }
       if (wa){
-        note.classList.add('ok');
-        note.innerHTML = `Almost done: tap below to send your ${row.kind === 'Rice order' ? 'order' : 'request'} to us on WhatsApp.${waBtn}`;
+        note.classList.add('err');
+        note.innerHTML = `Submission unconfirmed. To send your request, open WhatsApp and press Send.${waBtn.replace('Also send on WhatsApp','Open WhatsApp')}`;
+
       } else {
         note.classList.add('err');
         note.innerHTML = 'Sorry, the form could not be sent right now. Please call us on ' + show(S.phone) + '.';
@@ -507,6 +688,7 @@
   /* ------------------------------ Start ------------------------------ */
   function renderAll(){ applyContent(); fill(); renderProducts(); renderEquipment(); renderProjects(); renderCompanies(); renderFaqs(); renderTestimonials(); renderTeam(); renderNews(); form(); }
   layout();
+  serviceGuide();
   const saved = db && cached(!!document.querySelector('[data-news]'));
   if (saved){ applyData(saved); loaded = true; }
   renderAll();

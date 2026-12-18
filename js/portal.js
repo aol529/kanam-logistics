@@ -183,8 +183,11 @@
   });
 
   async function enter(user){
-    if (!user){ me = null; $('app').hidden = true; $('signin').hidden = false; return; }
+    if (!user){ viewRun++; current=null; inquiries=[];editingInq=null;
+      document.querySelectorAll('dialog[open]').forEach(d=>d.close());
+      L.sales=[];L.batches=[];L.batch=null;R.costs=[];R.projects=[];R.project=null; $('main').replaceChildren(); me = null; $('app').hidden = true; $('signin').hidden = false; return; }
     const { data, error } = await db.from('staff').select('*').eq('user_id', user.id).maybeSingle();
+    if(shown!==user.id) return;
     if (error && /staff/.test(error.message) && /(does not exist|schema cache)/.test(error.message)){
       $('signin').hidden = true;
       $('setup-title').textContent = 'One more step';
@@ -205,6 +208,7 @@
     $('setup').hidden = true;
     $('app').hidden = false;
     await loadCompanies();
+    if(shown!==user.id || me!==data) return;
     buildNav();
     const want = (localStorage.getItem('kanam_tab') || 'dashboard');
     show(TABS.find(t => t.id === want && allowed(t)) ? want : 'dashboard');
@@ -242,15 +246,20 @@
     if (allowed(TABS.find(t => t.id === 'inquiries'))) refreshNewCount();
   }
 
+  let viewRun=0;
   function show(tab){
+    const target=TABS.find(t=>t.id===tab);
+    if(!target || !allowed(target)) return;
+    const run=++viewRun;
     current = tab;
     $('tabs').querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
     try { localStorage.setItem('kanam_tab', tab); } catch (e) {}
-    const main = $('main');
+    const prior=$('main'), main=prior.cloneNode(false);
+    prior.replaceWith(main);
     main.innerHTML = '<p class="muted">Loading…</p>';
     window.scrollTo(0, 0);
     const view = VIEWS[tab] || (RESOURCES[tab] ? () => listView(tab) : null);
-    Promise.resolve(view && view(main)).catch(err => { main.innerHTML = `<p class="empty">Could not load: ${esc(err.message || err)}</p>`; });
+    Promise.resolve(view && view(main)).catch(err => { if(run!==viewRun)return; main.innerHTML = `<p class="empty">Could not load: ${esc(err.message || err)}</p>`; });
   }
   const refresh = () => show(current);
 
@@ -674,9 +683,31 @@
   const VIEWS = {};
 
   /* ---------------- Dashboard ---------------- */
+  function operations(can, inq, fleet, rice, road){
+    const links = [];
+    function tile(tab, title, scope, rows){
+      if (!can(tab)) return;
+      links.push(`<button type="button" class="ops-tile" data-go="${tab}"><strong>${esc(title)} →</strong><small>${esc(scope)}</small>
+        ${rows.map(([label,value])=>`<span>${esc(label)}<b>${esc(String(value))}</b></span>`).join('')}</button>`);
+    }
+    const money = n=>'KES '+kes(n);
+    const counts = (rows,labels)=>labels.map(([key,label])=>[label,rows.filter(r=>r.status===key).length]);
+    if(can('inquiries')) tile('inquiries','Customer requests',inq.data?'Latest 200 or fewer':'Unable to load inquiries',
+      counts(inq.data||[],inq.data?[['new','New'],['contacted','Contacted']]:[]));
+    if(can('ledger')) tile('ledger','Rice ledger',rice?.b?'Latest active batch · '+rice.b.name:rice?.error?'Ledger unavailable':'No active batch',
+      rice?.c?[['Sales',money(rice.c.sales)],['Unpaid',money(rice.c.unpaid)],['Batch cost',money(rice.c.totalCost)]]:[]);
+    if(can('roads')) tile('roads','Road works',road?.p?'Latest active project · '+road.p.name:road?.error?'Ledger unavailable':'No active project',
+      road?.c?[['Received after tax',money(road.c.net)],['Spent',money(road.c.spent)],['Cash balance',money(road.c.cash)]]:[]);
+    if(can('equipment')) tile('equipment','Machinery',fleet?.data?'Published across the group':'Machine list unavailable',
+      fleet?.data?counts(fleet.data,[['available','Available'],['on_hire','On hire'],['coming_soon','Coming soon']]):[]);
+    return `<section class="ops"><div><h2>Operations</h2><button type="button" data-go="dashboard">Refresh</button></div>
+      <div class="ops-grid">${links.join('')}</div></section>`;
+  }
+  let dashboardRun=0;
   VIEWS.dashboard = async main => {
+    const run=++dashboardRun, owner=me, company=co;
     const can = id => allowed(TABS.find(t => t.id === id));
-    const [inq, posts, settings, products, activity, profile, rice, road, asks] = await Promise.all([
+    const [inq, posts, settings, products, activity, profile, rice, road, fleet, asks] = await Promise.all([
       can('inquiries') ? byCo(db.from('inquiries').select('id,status,name,kind,created_at')).order('created_at', { ascending: false }).limit(200) : { data: null },
       can('posts') ? db.from('posts').select('id,status,title') : { data: null },
       db.from('settings').select('key,value'),
@@ -685,22 +716,26 @@
       can('profile') ? profileStatus() : null,
       can('ledger') ? ledgerStatus() : null,
       can('roads') ? roadStatus() : null,
+      can('equipment') ? db.from('equipment').select('status').eq('published',true) : null,
       can('staff') ? db.from('access_requests').select('id', { count: 'exact', head: true }) : { error: true }
     ]);
+    if(run!==dashboardRun || current!=='dashboard' || me!==owner || co!==company) return;
     const saved = {};
     (settings.data || []).forEach(r => { saved[r.key] = r.value; });
     const sister = grouped() && co !== 'kanam' ? coRow() : null;
     const placeholders = sister ? CO_FIELDS.map(([k]) => k).filter(k => isPlaceholder(sister[k]))
       : Object.keys(D.settings).filter(k => isPlaceholder(saved[k] || D.settings[k]));
     const card = (n, label, tab, tone) => `<button type="button" class="stat-card ${tone || ''}" ${tab ? `data-go="${tab}"` : ''}><b>${n}</b><span>${label}</span></button>`;
-    const fresh = inq.data ? inq.data.filter(i => i.status === 'new') : [];
+    
     main.innerHTML = `
       <div class="p-head"><h1>Hello${me.name ? ', ' + esc(me.name.split(' ')[0]) : ''}</h1><a class="btn btn-sm btn-quiet" href="../index.html" target="_blank" rel="noopener">View website ↗</a></div>
       ${grouped() && companies.length > 1 ? `<p class="muted">Showing <b>${esc(coName())}</b>: its details, tender documents, projects, inquiries and road works. Switch company in the menu.${coRow() && !coRow().published ? ` <span class="pill hidden">Hidden from the website</span>${me.role === 'admin' ? ' Switch it on under <b>Companies</b> when the handover is done.' : ''}` : ''}</p>` : ''}
+      ${operations(can,inq,fleet,rice,road)}
+      <h2>Business details</h2>
       <div class="stat-cards">
-        ${inq.data ? card(fresh.length, 'New inquiries', 'inquiries', fresh.length ? 'hot' : '') : ''}
-        ${rice ? card(rice.c.profit >= 0 ? kes(rice.c.profit) : kes(rice.c.recover), `${rice.c.profit >= 0 ? 'Rice profit so far' : 'Rice: still to recover'} · ${esc(rice.b.name.replace(/\s*\(.*\)$/, ''))}`, 'ledger', rice.c.profit >= 0 ? '' : 'warn') : ''}
-        ${road ? card(kes(road.c.contract ? road.c.expProfit : road.c.spent), `${road.c.contract ? 'Road works: expected profit' : 'Road works: spent so far'} · ${esc(road.p.name)}`, 'roads', road.c.contract && road.c.expProfit < 0 ? 'warn' : '') : ''}
+
+        ${rice?.c ? card(rice.c.profit >= 0 ? kes(rice.c.profit) : kes(rice.c.recover), `${rice.c.profit >= 0 ? 'Rice profit so far' : 'Rice: still to recover'} · ${esc(rice.b.name.replace(/\s*\(.*\)$/, ''))}`, 'ledger', rice.c.profit >= 0 ? '' : 'warn') : ''}
+        ${road?.c ? card(kes(road.c.contract ? road.c.expProfit : road.c.spent), `${road.c.contract ? 'Road works: expected profit' : 'Road works: spent so far'} · ${esc(road.p.name)}`, 'roads', road.c.contract && road.c.expProfit < 0 ? 'warn' : '') : ''}
         ${card((products.data || []).filter(p => p.published && p.in_stock).length + ' / ' + (products.data || []).length, 'Products in stock', 'products')}
         ${posts.data ? card(posts.data.filter(p => p.status === 'published').length, 'News published', 'posts') : ''}
         ${posts.data ? card(posts.data.filter(p => p.status === 'draft').length, 'News drafts', 'posts') : ''}
@@ -725,7 +760,9 @@
   }
 
   VIEWS.inquiries = async main => {
+    const run=viewRun;
     const { data, error } = await byCo(db.from('inquiries').select('*')).order('created_at', { ascending: false }).limit(1000);
+    if(run!==viewRun)return;
     if (error) throw error;
     inquiries = data || [];
     main.innerHTML = `
@@ -767,9 +804,81 @@
     $('inq-list').querySelectorAll('[data-id]').forEach(b => { b.onclick = () => openInquiry(inquiries.find(i => i.id === b.dataset.id)); });
   }
 
-  function exportInquiries(){
+  function reportCell(value){
+    if(typeof value==='number' && Number.isFinite(value)) return String(Number(value.toFixed(2)));
+    let text=String(value??'').replace(/[\r\n\t]+/g,' ');
+    if(/^\s*[=+@-]/.test(text)) text="'"+text;
+    return '"'+text.replace(/"/g,'""')+'"';
+  }
+
+  function reportRows(kind,record,entries){
+    const rows=[['Section','Metric','Value','Unit'],['Scope',kind,record.name,''],['Scope','Generated',new Date().toISOString(),'UTC']];
+    function add(section,label,value,unit='KES'){rows.push([section,label,value,unit]);}
+    if(kind==='Rice'){
+      const {c,stock,received,afterCosts,rows:review}=financeReview(record,entries);
+      add('Sales','Recorded',c.sales);add('Sales','Marked paid',received);add('Sales','Unpaid',c.unpaid);
+      add('Costs','Rice',c.rice);add('Costs','Bags',c.bagsCost);add('Costs','Trips',c.tripsTotal);add('Costs','Other',c.other);
+      add('Costs','Total',c.totalCost);add('Balance','Paid less batch cost',afterCosts);add('Balance','Sales less batch cost',c.profit);
+      for(const [kg,n] of stock) add('Stock',kg+' kg',n,'bags');
+      add('Checks','Sales needing review',review.filter(r=>r.flags.length).length,'sales');
+    }else{
+      const c=roadCalc(record,entries),f=fleetSummary(entries);
+      add('Scope','Company',record.company||'kanam','');
+      for(const [label,v] of [['Contract',c.contract],['Gross receipts',c.gross],['Withholding',c.wht],['Net receipts',c.net],['Spent',c.spent],['Cash balance',c.cash],['Outstanding',c.owed]]) add('Project',label,v);
+      add('Checks','Incomplete costs',entries.filter(r=>r.qty==null||r.price==null).length,'lines');
+      if(entries.length && !('machine_code' in entries[0])) add('Machinery','Tracking','Update 12 required','');
+      else {
+        add('Machinery','Unassigned costs',f.shared);add('Machinery','Allocated receipts',f.allocated);
+        if(f.allocated>c.net+0.00001) add('Checks','Overallocated',f.allocated-c.net);
+        for(const m of f.machines.values()){
+          const k='Machine '+m.code;
+          add(k,'Hours',m.hours,'h');add(k,'Fuel used',m.litres,'L');
+          if(m.hours){add(k,'Fuel per hour',m.litres/m.hours,'L/h');add(k,'Cost per hour',m.spent/m.hours,'KES/h');}
+          add(k,'Fuel',m.fuel);add(k,'Maintenance',m.maintenance);add(k,'Direct costs',m.spent);add(k,'Allocated receipts',m.receipts);
+          if(m.receipts) add(k,'After direct costs',m.receipts-m.spent);
+        }
+      }
+    }
+    return rows;
+  }
+
+  function mountReport(tab,buttonId,record,excel){
+    const owner=me,company=co,button=$(buttonId);
+    const sibling=button.cloneNode(false);
+    sibling.id=buttonId+'-report'; sibling.textContent='Management CSV'; sibling.disabled=false;
+    button.after(sibling);button.disabled=false;
+    function active(){
+      return button.isConnected && shown===owner.user_id && current===tab && me===owner && company===co &&
+        allowed(TABS.find(t=>t.id===tab)) && (tab==='ledger'?L.batch===record:R.project===record);
+    }
+    async function download(csv){
+      if(!active()) return;
+      if((tab==='ledger'?L.dirty:R.dirty)||$('main').querySelector('.saving,.save-err')){toast('Save your changes before exporting.');return;}
+      button.disabled=sibling.disabled=true;
+      try{
+        const {data,error}=await db.from('staff').select('active,role').eq('user_id',owner.user_id).maybeSingle();
+        if(!active())return;
+        if(error || !data?.active || !['admin','sales'].includes(data.role)){toast('Could not confirm report access. Sign in again.');return;}
+        if(!csv){await excel(active);return;}
+        const kind=tab==='ledger'?'Rice':'Roads';
+        const text=reportRows(kind,record,tab==='ledger'?L.sales:R.costs).map(row=>row.map(reportCell).join(',')).join('\r\n');
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob(['\uFEFF'+text],{type:'text/csv;charset=utf-8'}));
+        a.download='Kanam-'+kind+'-'+fileSafe(record.name)+'-'+today()+'.csv';
+        a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+      }catch(e){toast('Report unavailable. Refresh and try again.');}
+      finally{button.disabled=sibling.disabled=false;}
+    }
+    button.onclick=()=>download(false);sibling.onclick=()=>download(true);
+  }
+  async function exportInquiries(){
     const cols = ['created_at', 'status', 'kind', 'name', 'phone', 'email', 'product', 'quantity', 'message', 'notes'];
-    const cell = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+    if(!allowed(TABS.find(t=>t.id==='inquiries'))) return;
+    const owner=me, run=viewRun;
+    const {data,error}=await db.from('staff').select('active,role').eq('user_id',owner.user_id).maybeSingle();
+    if(run!==viewRun||owner!==me||shown!==owner.user_id||current!=='inquiries')return;
+    if(error||!data?.active||!['admin','sales'].includes(data.role)){toast('Could not confirm export access.');return;}
+    const cell = reportCell;
     const csv = [cols.join(','), ...filteredInquiries().map(i => cols.map(c => cell(i[c])).join(','))].join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
@@ -870,17 +979,21 @@
   async function ledgerStatus(){
     try {
       const { data: b, error } = await db.from('rice_batches').select('*').eq('status', 'active').order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (error || !b) return null;
-      const { data: sales } = await db.from('rice_sales').select('size_kg,bags,price_per_bag,paid').eq('batch_id', b.id);
+      if (error) return {error:true};
+      if (!b) return null;
+      const { data: sales, error: failed, count } = await db.from('rice_sales').select('size_kg,bags,price_per_bag,paid',{count:'exact'}).eq('batch_id', b.id);
+      if(failed || !sales || count!==sales.length) return {error:true};
       return { b, c: ledgerCalc(b, sales || []) };
-    } catch (e){ return null; }
+    } catch (e){ return {error:true}; }
   }
 
   let L = { batches: [], batch: null, sales: [], sheet: 'sales', dirty: false };
   const missingTable = err => err && /(does not exist|schema cache)/.test(err.message);
 
   VIEWS.ledger = async main => {
+    const run=viewRun;
     const { data, error } = await db.from('rice_batches').select('*').order('created_at', { ascending: false });
+    if(run!==viewRun)return;
     if (error){
       if (!missingTable(error)) throw error;
       main.innerHTML = `<div class="p-head"><h1>Rice ledger</h1></div>
@@ -909,18 +1022,21 @@
       refresh();
     };
     $('lg-new').onclick = newBatch;
-    $('lg-xlsx').onclick = downloadLedger;
+    $('lg-xlsx').disabled=true;
     if (!L.batch){
       $('lg-body').innerHTML = '<p class="empty">No batches yet. Press <b>New batch</b> to start one.</p>';
       return;
     }
-    const s = await db.from('rice_sales').select('*').eq('batch_id', L.batch.id).order('sold_on').order('created_at');
+    const s = await db.from('rice_sales').select('*',{count:'exact'}).eq('batch_id', L.batch.id).order('sold_on').order('created_at');
+    if(run!==viewRun)return;
     if (s.error) throw s.error;
+    if (s.count !== s.data?.length) throw new Error('Incomplete sales list. Refresh before reviewing totals.');
     L.sales = s.data || [];
+    mountReport('ledger','lg-xlsx',L.batch,downloadLedger);
     $('lg-body').innerHTML = `
       <div class="stat-cards lg-cards" id="lg-cards"></div>
       <div class="sheet-tabs" role="tablist">
-        ${[['sales', 'Sales log'], ['summary', 'Batch summary'], ['progress', 'Sales progress']].map(([k, t]) =>
+        ${[['sales', 'Sales log'], ['finance','Finances'], ['summary', 'Batch summary'], ['progress', 'Sales progress']].map(([k, t]) =>
           `<button type="button" role="tab" data-sheet="${k}" aria-selected="${L.sheet === k}">${t}</button>`).join('')}
       </div>
       <div id="lg-sheet"></div>`;
@@ -946,8 +1062,60 @@
       <div class="stat-card static ${c.unpaid ? 'warn' : ''}"><b>${kes(c.unpaid)}</b><span>Not yet paid</span></div>
       <div class="stat-card static"><b class="lg-status">${esc(c.status)}</b><span>Target profit ${kes(L.batch.target)}</span></div>`;
   }
+  function financeReview(b, sales){
+    const c=ledgerCalc(b,sales), refs=new Map(), stock=new Map();
+    for(const s of c.sizes) stock.set(s.size,(stock.get(s.size)||0)+s.bags);
+    for(const r of sales){
+      const ref=String(r.paid_ref||'').trim().toUpperCase();
+      if(ref) refs.set(ref,(refs.get(ref)||0)+1);
+      const size=num(r.size_kg);
+      if(num(r.bags)) stock.set(size,(stock.get(size)||0)-num(r.bags));
+    }
+    const rows=sales.map((r,i)=>{
+      const ref=String(r.paid_ref||'').trim().toUpperCase();
+      const flags=[];
+      if(ref && refs.get(ref)>1) flags.push('Repeated reference');
+      if(!r.paid && (ref||r.paid_on)) flags.push('Payment details on unpaid sale');
+      if(!c.sizes.some(s=>s.size===num(r.size_kg)) || num(r.bags)<=0 || c.rows[i].amount<=0) flags.push('Check size, quantity or price');
+      return {r,ref,flags,amount:c.rows[i].amount};
+    });
+    return {c,rows,stock,received:c.sales-c.unpaid,afterCosts:c.sales-c.unpaid-c.totalCost};
+  }
+
+  function drawFinance(){
+    const {c,rows,stock,received,afterCosts}=financeReview(L.batch,L.sales);
+    const money=v=>'KES '+kes2(v);
+    const stat=(label,v)=>`<div class="stat-card static"><b>${money(v)}</b><span>${label}</span></div>`;
+    $('lg-sheet').innerHTML=`
+      <h2>Batch finances</h2>
+      <p class="muted">Based on saved sales marked paid. Costs include the whole batch. Check receipts against your statement.</p>
+      <div class="stat-cards">${stat('Marked paid',received)}${stat('Unpaid',c.unpaid)}${stat('Batch cost',c.totalCost)}${stat('Paid sales less batch cost',afterCosts)}${stat('All sales less batch cost',c.profit)}</div>
+      <div class="dash-grid">
+        <section class="panel-box"><h2>Expenditure</h2>
+          ${[['Rice',c.rice],['Bags',c.bagsCost],['Trips',c.tripsTotal],['Other costs',c.other]].map(([k,v])=>`<p>${k} · <b>${money(v)}</b></p>`).join('')}
+        </section>
+        <section class="panel-box"><h2>Stock remaining</h2>
+          ${[...stock].map(([kg,left])=>`<p>${kg?kg+' kg':'Unknown size'} · <b>${left} bags</b> ${left<0?' · Check overselling':left===0?' · Sold out':''}</p>`).join('')||'No stock recorded'}
+        </section>
+      </div>
+      <h2>Payment review</h2>
+      <p>Reference checks cover this batch. A blank reference may be a cash sale. Use the sales log to correct records.</p>
+      <div class="p-tools"><label>Search sales<input type="search" id="fin-search" placeholder="Buyer, phone or M-Pesa code"></label>
+      <label>Show<select id="fin-filter"><option value="all">All sales</option><option value="due">Unpaid</option><option value="issues">Needs review</option><option value="refs">With references</option></select></label></div>
+      <p role="status" id="fin-count"></p><div class="sheet-wrap"><table class="sheet"><thead><tr><th>Sale</th><th>Buyer</th><th>Amount</th><th>Status</th><th>Reference</th><th>Checks</th></tr></thead><tbody id="fin-list"></tbody></table></div>`;
+    function filter(){
+      const term=$('fin-search').value.trim().toLowerCase(), mode=$('fin-filter').value;
+      const shown=rows.filter(({r,ref,flags})=>[r.buyer,r.phone,ref].join(' ').toLowerCase().includes(term) &&
+        (mode==='all'||mode==='due'&&!r.paid||mode==='issues'&&flags.length||mode==='refs'&&ref));
+      $('fin-count').textContent=shown.length+(shown.length===1?' sale':' sales')+' · Outstanding '+money(shown.reduce((t,x)=>t+(x.r.paid?0:x.amount),0));
+      $('fin-list').innerHTML=shown.map(({r,ref,flags,amount})=>'<tr>'+[r.sold_on,r.buyer,money(amount),r.paid?'Paid '+(r.paid_on||''):'Unpaid',ref||'—',flags.join(' · ')].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
+    }
+    $('fin-search').oninput=$('fin-filter').onchange=filter;
+    filter();
+  }
+
   function drawSheet(){
-    ({ sales: drawSales, summary: drawSummary, progress: drawProgress })[L.sheet in { sales: 1, summary: 1, progress: 1 } ? L.sheet : 'sales']();
+    ({ sales: drawSales, finance: drawFinance, summary: drawSummary, progress: drawProgress })[L.sheet in { sales: 1, finance: 1, summary: 1, progress: 1 } ? L.sheet : 'sales']();
   }
 
   /* ----- Sales log: edit in place, each row saves itself ----- */
@@ -1004,6 +1172,11 @@
         if (error){ tr.classList.add('save-err'); toast('Not saved: ' + error.message); return; }
         tr.classList.remove('save-err');
         Object.assign(r, patch);
+        if(current==='ledger' && L.sales.includes(r) && L.sheet==='finance' && $('fin-search')){
+          const q=$('fin-search').value, mode=$('fin-filter').value;
+          drawCards(); drawFinance();
+          $('fin-search').value=q; $('fin-filter').value=mode; $('fin-search').oninput();
+        }
       };
       const recalc = () => {
         // Update this row's kg and amount and the totals as you type, before saving.
@@ -1229,9 +1402,10 @@
   }
 
   // The batch as an Excel workbook (values), laid out like the original.
-  async function downloadLedger(){
+  async function downloadLedger(active){
     try {
       await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+      if(!active()) return;
       const b = L.batch, c = ledgerCalc(b, L.sales);
       const S = [[`Pishori Trading Ledger – ${b.name}`], ['All amounts in KES. Downloaded from the Kanam portal ' + day(new Date())], [],
         ['1. Purchase'], ['', 'Bag size (kg)', 'No. of bags', 'Total kg'],
@@ -1348,10 +1522,12 @@
   async function roadStatus(){
     try {
       const { data: p, error } = await byCo(db.from('road_projects').select('*').eq('status', 'active')).order('created_at', { ascending: false }).limit(1).maybeSingle();
-      if (error || !p) return null;
-      const { data: costs } = await db.from('road_costs').select('spent_on,category,qty,price').eq('project_id', p.id);
+      if (error) return {error:true};
+      if (!p) return null;
+      const { data: costs, error: failed, count } = await db.from('road_costs').select('spent_on,category,qty,price',{count:'exact'}).eq('project_id', p.id);
+      if(failed || !costs || count!==costs.length) return {error:true};
       return { p, c: roadCalc(p, costs || []) };
-    } catch (e){ return null; }
+    } catch (e){ return {error:true}; }
   }
 
   let R = { projects: [], project: null, costs: [], sheet: 'log', cat: '', date: '', dirty: false };
@@ -1359,7 +1535,9 @@
   const confirmLeaveRoad = () => window.confirm('You have unsaved changes to the project. Leave without saving?');
 
   VIEWS.roads = async main => {
+    const run=viewRun;
     const { data, error } = await byCo(db.from('road_projects').select('*')).order('created_at', { ascending: false });
+    if(run!==viewRun)return;
     if (error){
       if (!missingTable(error)) throw error;
       main.innerHTML = `<div class="p-head"><h1>Road works ledger</h1></div>
@@ -1388,23 +1566,27 @@
       refresh();
     };
     $('rd-new').onclick = newRoadProject;
-    $('rd-xlsx').onclick = downloadRoads;
+    $('rd-xlsx').disabled=true;
     if (!R.project){
       $('rd-body').innerHTML = '<p class="empty">No road projects yet. Press <b>New project</b> to start one.</p>';
       return;
     }
-    const s = await db.from('road_costs').select('*').eq('project_id', R.project.id).order('spent_on').order('created_at');
+    const s = await db.from('road_costs').select('*',{count:'exact'}).eq('project_id', R.project.id).order('spent_on').order('created_at');
+    if(run!==viewRun)return;
     if (s.error) throw s.error;
+    if(s.count!==s.data?.length) throw new Error('Incomplete daily log. Cannot calculate project totals.');
     R.costs = s.data || [];
+    mountReport('roads','rd-xlsx',R.project,downloadRoads);
     $('rd-body').innerHTML = `
       <div class="stat-cards lg-cards" id="rd-cards"></div>
       <div class="sheet-tabs" role="tablist">
-        ${[['log', 'Daily log'], ['summary', 'Project'], ['progress', 'Costs & money']].map(([k, t]) =>
+        ${[['log', 'Daily log'], ['fleet','Machinery'], ['summary', 'Project'], ['progress', 'Costs & money']].map(([k, t]) =>
           `<button type="button" role="tab" data-sheet="${k}" aria-selected="${R.sheet === k}">${t}</button>`).join('')}
       </div>
       <div id="rd-sheet"></div>`;
     $('rd-body').querySelectorAll('[data-sheet]').forEach(b => { b.onclick = () => {
       if (R.dirty && !confirmLeaveRoad()) return;
+      if ($('rd-sheet').querySelector('.saving,.save-err')){toast('Wait for daily log changes to save or correct any errors.');return;}
       R.sheet = b.dataset.sheet;
       R.dirty = false;
       try { localStorage.setItem('kanam_road_sheet', R.sheet); } catch (e) {}
@@ -1424,8 +1606,93 @@
       <div class="stat-card static ${c.contract && c.expProfit >= 0 ? 'good' : ''}"><b class="${c.contract && c.expProfit < 0 ? 'neg' : ''}">${c.contract ? kes(c.expProfit) : '–'}</b><span>Expected profit</span></div>
       <div class="stat-card static"><b>${c.days}</b><span>Days worked${c.trips ? ` · ${kes(c.trips)} murram trips` : ''}</span></div>`;
   }
+  function fleetSummary(costs){
+    const machines=new Map();
+    let shared=0, allocated=0;
+    for(const r of costs){
+      const code=(r.machine_code||'').trim().toUpperCase();
+      const amount=num(r.qty)*num(r.price);
+      if(!code){shared+=amount;continue;}
+      if(!machines.has(code)) machines.set(code,{code,hours:0,litres:0,spent:0,maintenance:0,fuel:0,receipts:0,days:new Map(),missing:0});
+      const m=machines.get(code);
+      m.spent+=amount;
+      if(r.qty==null||r.price==null) m.missing++;
+      if(r.machine_kind==='maintenance') m.maintenance+=amount;
+      if(r.machine_kind==='fuel') m.fuel+=amount;
+      m.hours+=num(r.machine_hours);
+      m.days.set(r.spent_on,(m.days.get(r.spent_on)||0)+num(r.machine_hours));
+      m.litres+=num(r.machine_litres);
+      m.receipts+=num(r.machine_receipts);
+      allocated+=num(r.machine_receipts);
+    }
+    return {machines,shared,allocated};
+  }
+
+  function drawFleet(){
+    const costs=R.costs, project=R.project, box=$('rd-sheet');
+    if(!costs.length){box.innerHTML='<p>Add an entry in Daily log to start tracking equipment.</p>';return;}
+    if(!('machine_code' in costs[0])){box.innerHTML='<p>Machinery tracking needs database update 12. The daily log remains available.</p>';return;}
+    const {machines,shared,allocated}=fleetSummary(costs);
+    const net=roadCalc(project,costs).net;
+    const money=x=>'KES '+kes2(x);
+    box.innerHTML=`
+      <h2>Machinery · ${esc(project.name)}</h2>
+      <p>Assign each daily cost once. Enter hours and litres once per shift. Allocate only receipts already recorded after withholding. This does not add income to the project.</p>
+      <p>Unassigned costs <b>${money(shared)}</b> · Allocated <b>${money(allocated)}</b> of ${money(net)}</p>
+      ${allocated>net?'<p role="alert" class="fleet-alert">Allocated receipts exceed project receipts. Check the entries.</p>':''}
+      <div class="dash-grid">${[...machines.values()].map(m=>`
+        <section class="panel-box"><h2>${esc(m.code)}</h2>
+        <p>${kes2(m.hours)} hours · ${kes2(m.litres)} L ${m.hours?' · '+kes2(m.litres/m.hours)+' L/h':''}</p>
+        <p>Fuel ${money(m.fuel)} · Maintenance ${money(m.maintenance)}</p>
+        <p>Direct cost <b>${money(m.spent)}</b>${m.hours?' · '+money(m.spent/m.hours)+'/h':''}</p>
+        <p>Allocated receipts ${money(m.receipts)}</p>
+        <p>After direct costs <b>${m.receipts?money(m.receipts-m.spent):'No receipts assigned'}</b></p>
+        ${m.missing?'<p class="fleet-alert">Incomplete cost entries</p>':''}
+        ${[...m.days.values()].some(h=>h>24)?'<p class="fleet-alert">Check days with more than 24 hours.</p>':''}
+        </section>`).join('')}</div>
+      <form id="fleet-form" class="panel-box"><h2>Assign a daily entry</h2>
+        <label>Daily log entry<select name="line">${costs.map((r,i)=>`<option value="${i}">#${i+1} · ${esc(r.spent_on)} · ${esc(r.item||r.category)} · ${money(num(r.qty)*num(r.price))} · ${esc(r.machine_code||'Unassigned')}</option>`).join('')}</select></label>
+        <div class="fleet-fields">
+        <label>Machine code or plate<input name="code" maxlength="64" list="fleet-codes" required></label>
+        <datalist id="fleet-codes">${[...machines.keys()].map(k=>`<option value="${esc(k)}"></option>`).join('')}</datalist>
+        <label>Cost type<select name="kind"><option value="other">Other</option><option value="fuel">Fuel</option><option value="maintenance">Maintenance</option></select></label>
+        <label>Operating hours<input name="hours" type="number" min="0" max="24" step="any" required></label>
+        <label>Litres used<input name="litres" type="number" min="0" max="1000000000" step="any" required></label>
+        <label>Allocated receipts (KES)<input name="receipts" type="number" min="0" max="1000000000000" step="any" required></label>
+        </div><button class="btn btn-navy">Save assignment</button>
+        <button type="button" id="fleet-clear" class="btn btn-quiet">Remove assignment</button>
+        <p role="status"></p></form>`;
+    const form=$('fleet-form'), f=form.elements, status=form.querySelector('[role=status]');
+    function fillLine(){
+      const row=costs[f.line.value];
+      f.code.value=row.machine_code; f.kind.value=row.machine_kind;
+      for(const key of ['hours','litres','receipts']) f[key].value=row['machine_'+key]||0;
+      $('fleet-clear').disabled=!row.machine_code;status.textContent='';
+    }
+    f.line.onchange=fillLine;fillLine();
+    async function save(clear){
+      const index=f.line.value,row=costs[index],code=f.code.value.trim().toUpperCase();
+      if(!clear&&!code){status.textContent='Enter a machine code.';return;}
+      const patch={machine_code:clear?'':code,machine_kind:clear?'other':f.kind.value,updated_at:new Date().toISOString()};
+      for(const key of ['hours','litres','receipts']) patch['machine_'+key]=clear?0:Number(f[key].value);
+      if(!clear && patch.machine_receipts>num(row.machine_receipts) && allocated-num(row.machine_receipts)+patch.machine_receipts>net+0.00001){
+        status.textContent='Record the project payment first or reduce the allocation.';return;
+      }
+      form.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);
+      try{
+        const {data,error}=await db.from('road_costs').update(patch).eq('id',row.id).eq('updated_at',row.updated_at).select('*').single();
+        if(error||!data) throw new Error('Save failed. Refresh and check for changes to this entry.');
+        costs[index]=data;
+        if(R.costs===costs && R.sheet==='fleet' && form.isConnected){
+          drawFleet();const select=$('fleet-form').elements.line;select.value=index;select.onchange();toast('Assignment saved');
+        }
+      }catch(err){status.textContent=err.message;form.querySelectorAll('input,select,button').forEach(x=>x.disabled=false);}
+    }
+    form.onsubmit=e=>{e.preventDefault();save(false);};
+    $('fleet-clear').onclick=()=>{if(confirm('Remove machine details and allocated receipts? The daily cost stays.'))save(true);};
+  }
   function drawRoadSheet(){
-    ({ log: drawRoadLog, summary: drawRoadSummary, progress: drawRoadProgress })[R.sheet in { log: 1, summary: 1, progress: 1 } ? R.sheet : 'log']();
+    ({ log: drawRoadLog, fleet: drawFleet, summary: drawRoadSummary, progress: drawRoadProgress })[R.sheet in { log: 1, fleet: 1, summary: 1, progress: 1 } ? R.sheet : 'log']();
   }
   const catOpts = v => ROAD_CATS.concat(v && !ROAD_CATS.includes(v) ? [v] : []).map(k => `<option${k === v ? ' selected' : ''}>${esc(k)}</option>`).join('');
 
@@ -1746,9 +2013,10 @@
   }
 
   // The project as an Excel workbook (values): summary, daily log, costs by category.
-  async function downloadRoads(){
+  async function downloadRoads(active){
     try {
       await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+      if(!active()) return;
       const p = R.project, c = roadCalc(p, R.costs);
       const cats = Object.keys(c.byCat).sort((a, b) => ROAD_CATS.indexOf(a) - ROAD_CATS.indexOf(b));
       const S = [[`Road Works Ledger – ${p.name}`], ['All amounts in KES. Downloaded from the Kanam portal ' + day(new Date())], [],

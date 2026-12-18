@@ -1,0 +1,18 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync('js/portal.js','utf8');
+const part=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+const base={machine_code:' g1 ',spent_on:'2026-01-01',machine_kind:'fuel',qty:20,price:100,machine_litres:20,machine_hours:4,machine_receipts:3500};
+const costs=[base,{...base,machine_code:'G1',machine_kind:'maintenance',qty:1,price:400,machine_litres:0,machine_hours:0,machine_receipts:0},{qty:1,price:200},{...base,machine_code:'X2',machine_receipts:1000}];
+const ctx={};vm.runInNewContext([part('const num =','async function ledgerStatus'),part('function roadCalc','async function roadStatus'),part('function fleetSummary','function drawFleet')].join('\n'),ctx);
+const result=ctx.fleetSummary(costs),g=result.machines.get('G1');
+assert.equal(result.machines.size,2);
+assert.equal(g.hours,4);assert.equal(g.litres/g.hours,5);assert.equal(g.maintenance,400);assert.equal(g.fuel,2000);
+assert.equal(g.receipts-g.spent,1100);assert.equal(result.shared,200);assert.equal(result.allocated,4500);
+const project={payments:[{gross:5000,rate:10}]};
+const totals=ctx.roadCalc(project,costs);
+assert.equal(totals.net,4500);assert.equal(totals.spent,4600);assert.equal(totals.cash,-100);
+assert.equal(totals.spent,result.shared+[...result.machines.values()].reduce((t,m)=>t+m.spent,0));
+assert.equal(ctx.fleetSummary([]).allocated,0);
+assert.equal(ctx.fleetSummary([{...base,price:null}]).machines.get('G1').missing,1);
+assert.equal(ctx.fleetSummary([base,{...base,machine_hours:22}]).machines.get('G1').days.get(base.spent_on),26);
+console.log('Machinery allocation, fuel, hours, direct costs and project total checks passed');

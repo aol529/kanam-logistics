@@ -1,0 +1,31 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 480">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#28607c"/><stop offset="1" stop-color="#ffcc77"/></linearGradient>
+<linearGradient id="cab" x2=".3" y2="1"><stop stop-color="#ffda77"/><stop offset="1" stop-color="#ee8713"/></linearGradient>
+<g id="wheel"><circle r="38" fill="#091d31" stroke="#314b5f" stroke-width="5"/><circle r="22" fill="#aabac1"/><circle r="15" fill="#435a70"/><circle r="7" fill="#dbe2df"/></g>
+<pattern id="ribs" width="14" height="10" patternUnits="userSpaceOnUse"><path d="M1 0V10" stroke="#a9bdc9" stroke-width="3"/></pattern>
+</defs>
+<rect width="660" height="480" fill="url(#sky)"/>
+<circle cx="489" cy="145" r="92" fill="#ffcf68"/>
+<path fill="#fff" opacity=".27" d="M87 93h260l-71-6-28-12-63 7-23 7zM424 130h236v-9l-77-9-22 9z"/>
+<path fill="#667e83" d="M0 213L107 121l72 36 35-13 165 70 123-49 36 9 122-49v225H0"/>
+<path fill="#355a69" d="M0 160Q167 270 284 213T660 211v161H0"/>
+<path fill="#1b4054" d="M0 226L660 262v75H0"/>
+<path fill="#bd733a" d="M0 315L660 281v199H0"/>
+<path fill="#25394b" d="M0 331L660 291v65L0 480"/>
+<path fill="#ffd085" d="M0 465L660 349v4L0 479"/>
+<path fill="#fff1c8" d="M0 400l165-18v5L0 409zm298-36 150-15v4l-150 17zm236-25 117-11v3l-117 12z"/>
+<g transform="translate(58 0) skewY(-4)">
+<ellipse cx="277" cy="360" rx="270" ry="13" fill="#06182c" opacity=".62"/>
+<path fill="#10243e" d="M22 271h500v56H22z"/>
+<rect x="30" y="160" width="334" height="135" rx="4" fill="#e8ede9"/>
+<rect x="36" y="165" width="322" height="121" fill="url(#ribs)"/>
+<path stroke="#efa52e" stroke-width="8" d="M30 288H364"/>
+<path fill="url(#cab)" d="M377 303V164q0-11 13-11h62q29 2 43 35l29 74v60h-29q-9-52-60-37l-23 28h-35z"/>
+<path fill="#143048" d="M394 191h41v60l-41-9zm49 0h44l24 61h-68z"/>
+<path fill="#47738b" d="M447 195h36l-36 50zm-49 0h31l-31 38z"/>
+<path stroke="#183046" stroke-width="6" d="M399 258h17m69 11h39m-39 10h39m-39 10h39"/>
+<path fill="#fff7cb" d="M495 299h29v10h-29z"/>
+<rect x="233" y="302" width="112" height="34" rx="7" fill="#889ead"/>
+<use xlink:href="#wheel" x="98" y="324"/><use xlink:href="#wheel" x="183" y="324"/><use xlink:href="#wheel" x="449" y="324"/>
+</g></svg>

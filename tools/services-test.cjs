@@ -1,0 +1,25 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),read=f=>require('node:fs').readFileSync('js/'+f+'.js','utf8');
+const el=()=>({value:'',querySelector:el,closest:el,setCustomValidity(){},classList:{add(){}},dataset:{}});
+const brief=el(),note=el(),f={dataset:{},querySelector:s=>s==='.brief'?brief:el(),querySelectorAll:()=>[],reset(){}};
+for(const field of 'kind name phone email message product quantity website machine hire_for fulfilment destination jobSite jobDate jobScope'.split(' ')) f[field]=el();
+f.kind.options=[{value:'Machinery hire'}];f.machine.options=[];
+const responses=[],search=el(),count=el(),category={dataset:{cat:'all'}},chips={querySelector:()=>category},box=el();
+const cards=['Road works','Rice trading'].map((cat,i)=>({dataset:{cat},querySelector:()=>({textContent:i?'Rice Kisumu 2026':'Grading Kisumu 2025'})}));
+const ctx={URLSearchParams,location:{search:'?kind=Machinery%20hire&machine=Excavator'},window:{KANAM_CONFIG:{supabaseUrl:'https://example.invalid',supabaseAnonKey:'mock'}},document:{body:{dataset:{page:'projects.html'}},querySelector:s=>({'#quote-form':f,'#project-search':search,'#project-count':count,'#project-filter':chips}[s]||note),querySelectorAll:s=>s==='[data-projects]'?[box]:cards},fetch:async(url,o)=>{responses.push(JSON.parse(o.body)[0]);return {ok:true,status:201}}};
+vm.runInNewContext(read('data')+read('site').split('  layout();')[0]+'loaded=true;Object.assign(window,{form,applyData,equipmentCard,renderProjects});form()})();',ctx);
+const w=ctx.window,d=w.KANAM_DEFAULTS;
+w.applyData({...d,settings:[]});f.machine.options=d.equipment.map(m=>({value:m.name}));w.form();
+assert.equal(f.machine.value,'Excavator');assert.match(w.equipmentCard(d.equipment[1]),/Register interest/);
+assert.match(w.equipmentCard({...d.equipment[0],status:'on_hire'}),/future dates/);
+w.renderProjects();assert(!box.innerHTML.includes('[Road name]'));assert.match(box.innerHTML,/Pishori/);
+search.value='kisumu 2025';search.oninput();assert.deepEqual(cards.map(c=>c.hidden),[false,true]);
+category.dataset.cat='Rice trading';search.oninput();assert.match(count.textContent,/No matches/);
+f.jobSite.value='Test site';f.jobDate.value='2027-03-02';f.hire_for.value='2 days';f.jobScope.value='Drainage';
+(async()=>{
+await f.onsubmit({preventDefault(){}});
+assert.match(responses[0].message,/Register interest.*Test site.*2027-03-02.*Drainage/s);assert.equal(responses[0].quantity,'2 days');
+f.kind.value='Road works';f.kind.onchange();await f.onsubmit({preventDefault(){}});
+assert.equal(responses[1].product,'');assert.equal(responses[1].quantity,'');
+w.applyData({equipment:[],projects:[]});w.renderProjects();assert(!box.innerHTML.includes('Pishori'));
+console.log('Services and projects checks passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

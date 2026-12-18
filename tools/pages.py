@@ -182,7 +182,7 @@ f"""
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">What we do</span>
-      <h2>Three ways we get things where they need to be</h2>
+      <h2>Supplies, rice, road works and machinery hire</h2>
     </div>
     {SERVICES_CARDS}
   </div>
@@ -297,7 +297,7 @@ f"""
       <p data-s="about"></p>
       <p>Every line of our business comes down to the same thing: getting the right goods, or the right work, to where it is needed, on time and at a fair price. That is what logistics means to us.</p>
     </div>
-    <div class="img-ph"><span>Photo: the team, the office or a delivery vehicle</span></div>
+    <img src="img/haul.svg" alt="" width="660" style="width:100%;border-radius:16px" loading="lazy">
   </div>
 </section>
 
@@ -346,7 +346,6 @@ f"""
         <li>Certificate of incorporation</li>
         <li>KRA PIN and tax compliance certificate</li>
         <li>Company profile and past contracts</li>
-        <li><span class="ph">[Any others, e.g. AGPO certificate, NCA registration]</span></li>
       </ul>
       <a class="btn btn-sm btn-navy" href="contact.html?kind=Other#quote">Request documents</a>
     </div>
@@ -469,7 +468,6 @@ fix_validation(f"""
         <li><span class="icon">{ICON['chat']}</span><div><b>WhatsApp</b><span data-s="whatsapp"></span></div></li>
         <li><span class="icon">{ICON['clock']}</span><div><b>Hours</b><span data-s="hours"></span></div></li>
       </ul>
-      <div class="img-ph" style="margin-top:24px"><span>Photo: rice being sorted and packed</span></div>
     </div>
   </div>
 </section>
@@ -523,7 +521,6 @@ fix_validation(f"""
         <li><span class="icon">{ICON['clock']}</span><div><b>Hours</b><span data-s="hours"></span></div></li>
       </ul>
       <p style="margin-top:20px"><a class="btn btn-wa" data-wa target="_blank" rel="noopener" hidden>Chat on WhatsApp</a></p>
-      <div class="img-ph map-ph"><span>Map: add a Google Maps link to the office once the location is set</span></div>
     </div>
     {quote_form("Send us a request", "quote", "Supplies & delivery", "For rice, supplies or road works. We will call you back with a price.")}
   </div>

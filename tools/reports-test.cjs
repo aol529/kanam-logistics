@@ -1,0 +1,25 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const src=fs.readFileSync('js/portal.js','utf8');
+const cut=(start,end)=>src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)));
+const batch={name:'=Example',sizes:[{size:5,bags:3,price:750}],price_kg:100};
+const sales=[{size_kg:5,bags:1,paid:true,buyer:'Private buyer'},{size_kg:5,bags:1,paid:false}];
+const road={company:'kanam',name:'Road A',payments:[{gross:5000,rate:10}]};
+const costs=[{machine_code:'G1',qty:20,price:100,machine_kind:'fuel',machine_hours:4,machine_litres:20,machine_receipts:3500}];
+let link,downloads=0,staff={role:'sales',active:true};
+const button={isConnected:true,cloneNode:()=>({}),after:b=>link=b};
+const ctx={me:{user_id:'u',role:'sales'},shown:'u',co:'kanam',current:'ledger',L:{sales,batch},$:id=>id==='main'?{querySelector:()=>null}:button,db:{from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:staff})})},toast(){},fileSafe:()=>'',localInput:()=>'',Blob,URL:{createObjectURL:()=>''},setTimeout(){},document:{createElement:()=>({click(){downloads++}})}};
+vm.runInNewContext([cut('const TABS =','let current ='),cut('const num =','async function ledgerStatus'),cut('function financeReview','function drawFinance'),cut('function roadCalc','async function roadStatus'),cut('function fleetSummary','function drawFleet'),cut('function reportCell','async function exportInquiries')].join('\n'),ctx);
+const get=rows=>Object.fromEntries(rows.map(r=>[r[1],r[2]]));
+const rice=ctx.reportRows('Rice',batch,sales),r=get(rice),p=get(ctx.reportRows('Roads',road,costs));
+assert.equal(r['Marked paid'],750);assert.equal(r.Unpaid,750);assert.equal(r['5 kg'],1);assert.equal(r['Paid less batch cost'],-750);
+assert(!JSON.stringify(rice).includes('Private buyer'));
+assert.equal(p['Net receipts'],4500);assert.equal(p['Cash balance'],2500);assert.equal(p['Fuel per hour'],5);assert.equal(p['After direct costs'],1500);
+assert.equal(ctx.reportCell(-4),'-4');assert.equal(ctx.reportCell('a"b'),'"a""b"');
+for(const s of ['=1+2',' +10','@name','-test'])assert(ctx.reportCell(s).startsWith('"\''));
+(async()=>{
+ctx.mountReport('ledger','x',batch,()=>{});await link.onclick();assert.equal(downloads,1);
+staff.role='editor';await link.onclick();staff.role='admin';staff.active=false;await link.onclick();assert.equal(downloads,1);
+staff.active=true;await link.onclick();assert.equal(downloads,2);
+ctx.co='other';await link.onclick();assert.equal(downloads,2);
+console.log('Report totals, privacy, cell formatting and role checks passed');
+})().catch(e=>{console.error(e);process.exitCode=1});

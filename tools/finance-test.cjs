@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync('js/portal.js','utf8');
+const part=(start,end)=>src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)));
+const fields={}, $=id=>fields[id]??={value:id==='fin-filter'?'all':''};
+const batch={sizes:[{size:5,price:750,bags:3},{size:10,price:1500,bags:1}],price_kg:100,price_bag:10,trips:2,trip_costs:[{amount:50}],costs:[{amount:80}]};
+const base={size_kg:5,bags:2,buyer:'Test',paid:true,paid_ref:' ref001 '};
+const sales=[base,{...base,paid:false,buyer:'<buyer>',paid_ref:'REF001'},{size_kg:10,bags:1,price_per_bag:1600,paid:true}];
+const ctx={L:{sales,batch},$};
+vm.runInNewContext([part('const esc =','\n'),part('const num =','async function ledgerStatus'),part('function financeReview','function drawSheet')].join('\n'),ctx);
+const r=ctx.financeReview(batch,sales);
+assert.equal(r.received,3100);assert.equal(r.c.unpaid,1500);assert.equal(r.c.totalCost,2720);assert.equal(r.afterCosts,380);assert.equal(r.c.profit,1880);
+assert.equal(r.stock.get(5),-1);assert.equal(r.stock.get(10),0);assert.equal(r.rows[0].flags.length,1);assert.equal(r.rows[1].flags.length,2);
+assert.equal(ctx.financeReview(batch,[]).received,0);
+ctx.drawFinance();assert.match($('fin-list').innerHTML,/&lt;buyer&gt;/);
+$('fin-filter').value='due';$('fin-search').value='ref001';$('fin-search').oninput();
+assert.match($('fin-count').textContent,/^1 sale .*1,500/);
+console.log('Finance, payment review and stock checks passed');
